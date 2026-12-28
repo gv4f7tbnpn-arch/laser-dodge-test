@@ -16,7 +16,11 @@
   #fill{height:100%;width:0%;background:linear-gradient(90deg,#37e08b,#b6ff5e);border-radius:8px;transition:width .15s linear}
   #dist{font-size:14px;font-weight:700;min-width:86px;text-align:right}
   #lives{font-size:15px;font-weight:700;margin-top:5px;text-align:center;color:#ffd7e8}
-  canvas{flex:1;width:100%;display:block}
+  #score{font-size:15px;font-weight:800;margin-top:2px;text-align:center;color:#ffe95e}
+  #controls{flex-wrap:wrap}
+  .act{flex:1;min-width:96px;background:#243b6b}
+  .act:disabled{opacity:.45}
+  canvas{flex:1 1 auto;width:100vw;min-height:0;display:block}
   #controls{display:flex;gap:10px;padding:10px 14px calc(env(safe-area-inset-bottom,0px) + 12px);background:#120a22;z-index:3}
   button{border:0;border-radius:16px;padding:15px 12px;font-size:17px;font-weight:800;color:#fff;background:#3a2566;cursor:pointer}
   button:active{transform:scale(.97)}
@@ -34,12 +38,14 @@
 <div id="wrap">
   <div id="hud">
     <div id="goal">Weiche den Lasern aus und erreiche den Ninja!</div>
-    <div id="hint">Ziehe das Smartphone nach links und rechts</div>
+    <div id="hint">Ziehen: links/rechts · Wisch hoch: Springen</div>
     <div id="barRow"><div id="bar"><div id="fill"></div></div><div id="dist">0 von 100 m</div></div>
     <div id="lives">Smartphone: ganz</div>
+    <div id="score">Punkte: 0 · Combo: ×1</div>
   </div>
   <canvas id="game"></canvas>
   <div id="controls">
+    <button id="jump" class="act" type="button">⬆ Springen</button>
     <button id="restart" type="button">↻ Neustart</button>
     <button id="sound" class="small" type="button" aria-label="Ton an oder aus">🔊</button>
   </div>
@@ -47,7 +53,7 @@
 <div id="overlay">
   <div id="card">
     <h1 id="cardTitle">Laser-Ausweichen</h1>
-    <p id="cardText">Du bist das Smartphone. Der Ninja schießt Laser auf dich. Ziehe dich nach links und rechts, weiche aus und erreiche das Ende. Jeder Treffer schneidet ein Stück von dir ab!</p>
+    <p id="cardText">Du bist das Smartphone. Der Ninja schießt Laser auf dich. Ziehe dich nach links und rechts, springe über tiefe Laser. Knappes Ausweichen und fehlerfreie Serien geben Combo-Punkte. Jeder Treffer schneidet ein Stück von dir ab und beendet die Combo!</p>
     <button id="play" type="button">▶ Spielen</button>
   </div>
 </div>
@@ -73,6 +79,8 @@ function sfx(name){
   else if(name==="warn")tone(880,.09,"square",.05);
   else if(name==="hit"){tone(300,.35,"sawtooth",.18,60);tone(1800,.18,"triangle",.12,300);}
   else if(name==="dodge")tone(660,.12,"sine",.08,990);
+  else if(name==="jump")tone(420,.18,"sine",.1,880);
+  else if(name==="near")tone(990,.14,"triangle",.12,1480);
   else if(name==="win"){[523,659,784,1046].forEach((f,i)=>setTimeout(()=>tone(f,.28,"triangle",.16),i*130));}
   else if(name==="lose")tone(220,.6,"sawtooth",.14,55);
 }
@@ -84,29 +92,31 @@ let playerX=0,playerTargetX=0; // -1..1
 let widthFrac=1; // 1 = ganz, Treffer schneidet ab
 let dist=0,time=0,shake=0,flash=0;
 let lasers=[],particles=[],pieces=[],attackTimer=1.2,patternIdx=0,takedownT=0,impactDone=false;
+let jumpT=0,score=0,combo=0,bestCombo=0,popups=[];
 const PATTERNS=[
-  {name:"Diagonal",zones:[{x:-0.45,a:-0.7}]},
-  {name:"Diagonal",zones:[{x:0.45,a:0.7}]},
-  {name:"Kreuz",zones:[{x:-0.35,a:-0.8},{x:0.35,a:0.8}]},
-  {name:"Doppel",zones:[{x:-0.7,a:-0.4},{x:0.55,a:0.4}]},
-  {name:"Engpass",zones:[{x:-0.3,a:0.9},{x:0.6,a:-0.9}]},
-  {name:"Gitter",zones:[{x:-0.75,a:-0.6},{x:-0.25,a:0.6},{x:0.35,a:-0.6},{x:0.8,a:0.6}]}
+  {name:"Diagonal",zones:[{x:-0.45,a:-0.7,h:0}]},
+  {name:"Tief",zones:[{x:0,a:0,h:-1}]},
+  {name:"Kreuz",zones:[{x:-0.35,a:-0.8,h:0},{x:0.35,a:0.8,h:0}]},
+  {name:"Doppel",zones:[{x:-0.7,a:-0.4,h:0},{x:0.55,a:0.4,h:-1}]},
+  {name:"Engpass",zones:[{x:-0.3,a:0.9,h:0},{x:0.6,a:-0.9,h:0}]},
+  {name:"Gitter",zones:[{x:-0.75,a:-0.6,h:0},{x:-0.25,a:0.6,h:-1},{x:0.35,a:-0.6,h:0},{x:0.8,a:0.6,h:0}]}
 ];
 function reset(){
   playerX=0;playerTargetX=0;widthFrac=1;dist=0;lasers=[];particles=[];pieces=[];
-  attackTimer=1.4;patternIdx=0;takedownT=0;impactDone=false;shake=0;flash=0;updateHud();
+  attackTimer=1.4;patternIdx=0;takedownT=0;impactDone=false;shake=0;flash=0;jumpT=0;score=0;combo=0;bestCombo=0;popups=[];updateHud();
 }
 function updateHud(){
   fill.style.width=Math.min(100,dist/GOAL*100)+"%";
   distEl.textContent=Math.floor(dist)+" von "+GOAL+" m";
   const pct=Math.round(widthFrac*100);
   livesEl.textContent=widthFrac>=0.99?"Smartphone: ganz":("Smartphone: noch "+pct+" % breit");
+  document.getElementById("score").textContent="Punkte: "+score+" · Combo: ×"+(1+Math.floor(combo/3))+(combo>1?" ("+combo+" fehlerfrei)":"");
 }
 function startGame(){ensureAudio();reset();state="play";overlay.classList.add("hidden");diag("Start");}
 function endGame(win){
   state=win?"win":"lose";sfx(win?"win":"lose");diag(win?"Sieg":"Niederlage");
   cardTitle.textContent=win?"🏆 Finisher geschafft!":"💥 Zerschnitten!";
-  cardText.textContent=win?"Du hast den Ninja erreicht und mit einem Finisher besiegt. Dein Smartphone ist noch "+Math.round(widthFrac*100)+" % breit.":"Der Laser hat dich zu oft getroffen. Weiche früher aus und erreiche den Ninja.";
+  cardText.textContent=(win?"Du hast den Ninja erreicht und mit einem Finisher besiegt. Dein Smartphone ist noch "+Math.round(widthFrac*100)+" % breit.":"Der Laser hat dich zu oft getroffen. Weiche früher aus und erreiche den Ninja.")+" Punkte: "+score+", beste Combo: "+bestCombo+" fehlerfrei.";
   playBtn.textContent="↻ Nochmal spielen";overlay.classList.remove("hidden");
 }
 playBtn.addEventListener("click",startGame);
@@ -114,21 +124,31 @@ document.getElementById("restart").addEventListener("click",()=>{ensureAudio();i
 soundBtn.addEventListener("click",()=>{soundOn=!soundOn;soundBtn.textContent=soundOn?"🔊":"🔇";if(soundOn)ensureAudio();});
 
 // Steuerung: Ziehen links/rechts + Tastatur
-let dragging=false;
+function doJump(){if(state==="play"&&jumpT<=0){jumpT=0.62;sfx("jump");}}
+function popup(txt,color){popups.push({txt,color:color||"#ffe95e",t:0});}
+function addScore(base,label){
+  combo++;bestCombo=Math.max(bestCombo,combo);
+  const mult=1+Math.floor(combo/3),pts=base*mult;score+=pts;
+  popup((label?label+" ":"")+"+"+pts+(mult>1?"  Combo ×"+mult:""),label?"#37e08b":"#ffe95e");
+}
+document.getElementById("jump").addEventListener("click",()=>{ensureAudio();doJump();});
+let dragging=false,dragStartY=0,dragStartX=0;
 function pointerToX(clientX){const r=canvas.getBoundingClientRect();return Math.max(-1,Math.min(1,((clientX-r.left)/r.width)*2-1));}
-canvas.addEventListener("pointerdown",e=>{ensureAudio();dragging=true;playerTargetX=pointerToX(e.clientX);canvas.setPointerCapture(e.pointerId);});
-canvas.addEventListener("pointermove",e=>{if(dragging)playerTargetX=pointerToX(e.clientX);});
+canvas.addEventListener("pointerdown",e=>{ensureAudio();dragging=true;dragStartY=e.clientY;dragStartX=e.clientX;playerTargetX=pointerToX(e.clientX);canvas.setPointerCapture(e.pointerId);});
+canvas.addEventListener("pointermove",e=>{if(!dragging)return;playerTargetX=pointerToX(e.clientX);
+  const dy=e.clientY-dragStartY;
+  if(dy<-55){doJump();dragStartY=e.clientY;}});
 canvas.addEventListener("pointerup",()=>dragging=false);
 canvas.addEventListener("pointercancel",()=>dragging=false);
 const keys={};
-window.addEventListener("keydown",e=>{keys[e.key]=true;});
+window.addEventListener("keydown",e=>{keys[e.key]=true;if(e.key==="ArrowUp"||e.key===" "){ensureAudio();doJump();e.preventDefault();}});
 window.addEventListener("keyup",e=>{keys[e.key]=false;});
 
 // Angriffe
 function spawnAttack(){
   const p=PATTERNS[patternIdx%PATTERNS.length];patternIdx++;
   const speedUp=Math.min(0.45,dist/GOAL*0.45);
-  p.zones.forEach(z=>{lasers.push({x:z.x,a:z.a||0,move:0,phase:"warn",t:0,warn:0.8-speedUp*0.45,fire:0.3,z:0,hitDone:false});});
+  p.zones.forEach(z=>{lasers.push({x:z.x,a:z.a||0,h:z.h||0,move:0,phase:"warn",t:0,warn:0.95-speedUp*0.45,fire:0.3,z:0,hitDone:false});});
   sfx("warn");
 }
 function burst(x,y,color,n){for(let i=0;i<(n||18);i++){const a=Math.random()*Math.PI*2,s=60+Math.random()*220;particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-60,life:.6+Math.random()*.4,t:0,color,r:2+Math.random()*4});}}
@@ -137,7 +157,7 @@ function hitPlayer(laser){
   const rel=Math.max(-0.9,Math.min(0.9,(laser.x-playerX)/(0.30*widthFrac+0.06)));
   const cut=Math.max(0.12,Math.min(0.45,(1-Math.abs(rel))*0.4+0.12));
   const side=rel>=0?1:-1;
-  widthFrac=Math.max(0,widthFrac*(1-cut));shake=14;flash=1;sfx("hit");
+  widthFrac=Math.max(0,widthFrac*(1-cut));shake=14;flash=1;sfx("hit");if(combo>2)popup("Combo vorbei","#ff5d7e");combo=0;
   const px=screenX(playerX,1),py=H*0.78;
   burst(px+side*40,py-60,"#ffffff",20);burst(px,py,"#ff4d7e",22);
   pieces.push({x:px+side*(30+cut*70),y:py-80,vx:side*230,vy:-190,rot:laser.a||0,vr:side*8,w:Math.max(14,118*cut),h:190,t:0,a:laser.a||0});
@@ -164,7 +184,7 @@ function update(dt){
   if(keys["ArrowLeft"])playerTargetX=Math.max(-1,playerTargetX-dt*2.2);
   if(keys["ArrowRight"])playerTargetX=Math.min(1,playerTargetX+dt*2.2);
   playerX+=(playerTargetX-playerX)*Math.min(1,dt*14);
-  shake=Math.max(0,shake-dt*40);flash=Math.max(0,flash-dt*3);
+  shake=Math.max(0,shake-dt*40);flash=Math.max(0,flash-dt*3);jumpT=Math.max(0,jumpT-dt);for(const pp of popups)pp.t+=dt;popups=popups.filter(pp=>pp.t<1.15);
 
   if(state==="play"){
     dist+=gdt*7.5; // ca. 13 s bis zum Ziel
@@ -180,8 +200,13 @@ function update(dt){
         if(!l.hitDone&&l.z>=0.97){
           l.hitDone=true;
           const halfW=0.30*widthFrac+0.06;
-          if(Math.abs(playerX-l.x)<halfW)hitPlayer(l);
-          else{sfx("dodge");burst(screenX(playerX,1),H*0.72,"#37e08b",8);}
+          const gap=Math.abs(playerX-l.x)-halfW;
+          let avoided;
+          if(l.h===-1)avoided=jumpT>0.08;          // tiefer Laser: springen
+          else avoided=gap>=0;                      // normal: seitlich ausweichen
+          if(!avoided)hitPlayer(l);
+          else if(l.h===0&&gap<0.16){sfx("near");addScore(25,"Knapp!");burst(screenX(playerX,1),H*0.72,"#ffe95e",14);}
+          else{sfx("dodge");addScore(10);burst(screenX(playerX,1),H*0.72,"#37e08b",8);}
         }
         if(l.t>=l.fire+0.12)l.dead=true;
       }
@@ -203,47 +228,53 @@ function update(dt){
 // Zeichnen
 function rr(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
 function drawBackground(){
-  const sky=ctx.createLinearGradient(0,0,0,H);sky.addColorStop(0,"#241040");sky.addColorStop(.55,"#170b2e");sky.addColorStop(1,"#0b0714");
-  ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
-  // Mond + Sterne
+  const eg=enemyGeom();
+  // Küche/Wand hinter dem Tisch (wie Video: Gegner hinter der Arbeitsfläche)
+  const wall=ctx.createLinearGradient(0,0,0,H);wall.addColorStop(0,"#2a1748");wall.addColorStop(.5,"#1b0f33");wall.addColorStop(1,"#0b0714");
+  ctx.fillStyle=wall;ctx.fillRect(0,0,W,H);
   ctx.fillStyle="#f5eeda";ctx.beginPath();ctx.arc(W*0.82,H*0.09,24,0,7);ctx.fill();
-  ctx.fillStyle="#241040";ctx.beginPath();ctx.arc(W*0.82+11,H*0.09-6,20,0,7);ctx.fill();
-  ctx.fillStyle="rgba(255,255,255,.75)";
-  for(let i=0;i<40;i++){const sx=(i*97)%W,sy=(i*53)%(H*0.3);ctx.fillRect(sx,sy,2,2);}
-  // Dächer-Silhouetten (Ninja-Welt)
-  ctx.fillStyle="#120826";
-  ctx.beginPath();ctx.moveTo(0,H*0.30);ctx.lineTo(W*0.18,H*0.20);ctx.lineTo(W*0.36,H*0.30);ctx.lineTo(W*0.64,H*0.30);ctx.lineTo(W*0.82,H*0.20);ctx.lineTo(W,H*0.30);ctx.lineTo(W,H);ctx.lineTo(0,H);ctx.closePath();ctx.fill();
-  // Korridor / Boden in Perspektive
-  const topY=screenY(0),botY=H;
-  const floor=ctx.createLinearGradient(0,topY,0,botY);floor.addColorStop(0,"#3a2566");floor.addColorStop(1,"#1d1236");
-  ctx.fillStyle=floor;ctx.beginPath();
-  ctx.moveTo(screenX(-1.25,0),topY);ctx.lineTo(screenX(1.25,0),topY);ctx.lineTo(screenX(1.25,1),botY);ctx.lineTo(screenX(-1.25,1),botY);ctx.closePath();ctx.fill();
-  // Laufsteg-Planken wie langer Tisch im Video, eigene Neon-Version
-  for(let i=-4;i<=4;i++){ctx.strokeStyle="rgba(255,190,120,.28)";ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(screenX(i*0.28,0),screenY(0));ctx.lineTo(screenX(i*0.28,1),H);ctx.stroke();}
-  // Bodenlinien rasen auf den Spieler zu (Vorwärtsbewegung sichtbar)
-  for(let i=0;i<11;i++){const z=Math.pow(((i/11)+(dist*0.055)%(1/11))%1,1.25);const y=screenY(z);
-    ctx.strokeStyle="rgba(170,125,255,"+(0.25+0.6*z)+")";ctx.lineWidth=1+4*z;
-    ctx.beginPath();ctx.moveTo(screenX(-1.25,z),y);ctx.lineTo(screenX(1.25,z),y);ctx.stroke();}
-  // Mittelstreifen
-  for(let i=0;i<8;i++){const z0=Math.pow(((i/8)+(dist*0.055)%(1/8))%1,1.25),z1=Math.min(1,z0+0.045);
-    ctx.strokeStyle="rgba(255,233,94,.8)";ctx.lineWidth=2+5*z0;ctx.lineCap="round";
-    ctx.beginPath();ctx.moveTo(screenX(0,z0),screenY(z0));ctx.lineTo(screenX(0,z1),screenY(z1));ctx.stroke();}
-  // Laternen/Säulen fliegen an den Seiten vorbei
-  for(let i=0;i<6;i++){const z=Math.pow(((i/6)+(dist*0.055)%(1/6))%1,1.3);const sc=scaleAt(z);
-    [-1.45,1.45].forEach(nx=>{const x=screenX(nx,z),y=screenY(z),h=120*sc;
-      ctx.strokeStyle="#2c1d4d";ctx.lineWidth=7*sc+1;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x,y-h);ctx.stroke();
-      const gl=ctx.createRadialGradient(x,y-h,0,x,y-h,34*sc);
-      gl.addColorStop(0,"rgba(255,210,90,.95)");gl.addColorStop(1,"rgba(255,210,90,0)");
-      ctx.fillStyle=gl;ctx.beginPath();ctx.arc(x,y-h,34*sc,0,7);ctx.fill();
-      ctx.fillStyle="#ffd25a";ctx.beginPath();ctx.arc(x,y-h,6*sc+1,0,7);ctx.fill();});}
-  ctx.strokeStyle="rgba(255,210,90,.65)";ctx.lineWidth=3;
-  [-1.25,1.25].forEach(nx=>{ctx.beginPath();ctx.moveTo(screenX(nx,0),topY);ctx.lineTo(screenX(nx,1),botY);ctx.stroke();});
-  // Ziel-Tor wächst mit der Annäherung
-  const g=enemyGeom(),gw=Math.min(W*0.46,W*(0.20+0.34*g.p)),gh=H*(0.15+0.20*g.p);
-  ctx.strokeStyle="#37e08b";ctx.lineWidth=3+5*g.p;
-  ctx.beginPath();ctx.moveTo(g.cx-gw,g.baseY);ctx.lineTo(g.cx-gw,g.baseY-gh);ctx.lineTo(g.cx+gw,g.baseY-gh);ctx.lineTo(g.cx+gw,g.baseY);ctx.stroke();
-  ctx.fillStyle="#37e08b";ctx.font="bold "+Math.round(13+9*g.p)+"px system-ui";ctx.textAlign="center";
-  ctx.fillText("ZIEL",g.cx,g.baseY-gh-8);
+  ctx.fillStyle="#2a1748";ctx.beginPath();ctx.arc(W*0.82+11,H*0.09-6,20,0,7);ctx.fill();
+  ctx.fillStyle="rgba(255,255,255,.7)";
+  for(let i=0;i<36;i++){ctx.fillRect((i*97)%W,(i*53)%(H*0.28),2,2);}
+  // Hängeleuchten (fest, keine Laufsteg-Laternen)
+  [0.16,0.5,0.84].forEach(fx=>{const x=W*fx;ctx.strokeStyle="#0d0620";ctx.lineWidth=4;
+    ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H*0.075);ctx.stroke();
+    const gl=ctx.createRadialGradient(x,H*0.10,0,x,H*0.10,52);
+    gl.addColorStop(0,"rgba(255,210,90,.85)");gl.addColorStop(1,"rgba(255,210,90,0)");
+    ctx.fillStyle=gl;ctx.beginPath();ctx.arc(x,H*0.10,52,0,7);ctx.fill();
+    ctx.fillStyle="#ffd25a";ctx.beginPath();ctx.arc(x,H*0.10,7,0,7);ctx.fill();});
+  // Endlicher Tisch: fernes Tischende direkt vor dem Gegner, wird beim Nähern größer/tiefer
+  const farY=eg.baseY+10*eg.s, farHalf=W*(0.24+0.20*eg.p);
+  const nearY=H+30, nearHalf=W*0.78;
+  const tablePoly=()=>{ctx.beginPath();ctx.moveTo(W/2-farHalf,farY);ctx.lineTo(W/2+farHalf,farY);
+    ctx.lineTo(W/2+nearHalf,nearY);ctx.lineTo(W/2-nearHalf,nearY);ctx.closePath();};
+  // Tischkante am fernen Ende (Dicke sichtbar = Tischende)
+  ctx.fillStyle="#5a3418";ctx.fillRect(W/2-farHalf,farY,farHalf*2,Math.max(8,16*eg.s));
+  ctx.fillStyle="#7a4a22";ctx.fillRect(W/2-farHalf,farY,farHalf*2,4);
+  // Tischplatte (Holz)
+  const wood=ctx.createLinearGradient(0,farY,0,nearY);
+  wood.addColorStop(0,"#a06a35");wood.addColorStop(.55,"#7c4f24");wood.addColorStop(1,"#54320f");
+  tablePoly();ctx.fillStyle=wood;ctx.fill();
+  ctx.save();tablePoly();ctx.clip();
+  // Planken längs, enden am Tischende
+  for(let i=-4;i<=4;i++){const fx=i/4;
+    ctx.strokeStyle="rgba(60,32,8,.55)";ctx.lineWidth=2;
+    ctx.beginPath();ctx.moveTo(W/2+fx*farHalf,farY);ctx.lineTo(W/2+fx*nearHalf,nearY);ctx.stroke();
+    ctx.strokeStyle="rgba(255,205,140,.18)";ctx.lineWidth=5;
+    ctx.beginPath();ctx.moveTo(W/2+fx*farHalf+5,farY);ctx.lineTo(W/2+fx*nearHalf+8,nearY);ctx.stroke();}
+  // Quernähte bewegen sich auf Spieler zu (Objekt fährt über den Tisch), nur auf der Platte
+  for(let i=0;i<9;i++){const z=Math.pow(((i/9)+(dist*0.055)%(1/9))%1,1.35);
+    const y=farY+(nearY-farY)*z,half=farHalf+(nearHalf-farHalf)*z;
+    ctx.strokeStyle="rgba(50,26,6,"+(0.25+0.5*z)+")";ctx.lineWidth=1+4*z;
+    ctx.beginPath();ctx.moveTo(W/2-half,y);ctx.lineTo(W/2+half,y);ctx.stroke();}
+  // Laufspur in der Mitte
+  ctx.strokeStyle="rgba(255,233,94,.35)";ctx.lineWidth=3;ctx.setLineDash([14,18]);
+  ctx.beginPath();ctx.moveTo(W/2,farY);ctx.lineTo(W/2,nearY);ctx.stroke();ctx.setLineDash([]);
+  ctx.restore();
+  // Seitenkanten der Tischplatte
+  ctx.strokeStyle="#3d220c";ctx.lineWidth=5;ctx.lineCap="round";
+  ctx.beginPath();ctx.moveTo(W/2-farHalf,farY);ctx.lineTo(W/2-nearHalf,nearY);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(W/2+farHalf,farY);ctx.lineTo(W/2+nearHalf,nearY);ctx.stroke();
 }
 function drawNinja(){
   const eg=enemyGeom(),cx=eg.cx,baseY=eg.baseY,s=eg.s;
@@ -294,10 +325,10 @@ function drawLasers(){
       ctx.strokeStyle="rgba(255,80,110,.9)";ctx.lineWidth=2;ctx.setLineDash([7,7]);
       const eg2=enemyGeom();ctx.beginPath();ctx.moveTo(eg2.cx+(l.x-(l.a||0)*0.7)*W*0.14,eg2.baseY-150*eg2.s);ctx.lineTo(screenX(l.x+(l.a||0)*0.55,1),screenY(1));ctx.stroke();ctx.setLineDash([]);
       ctx.fillStyle="#ff5d7e";ctx.font="bold 26px system-ui";ctx.textAlign="center";
-      ctx.fillText("⚠",screenX(l.x,1),screenY(1)+34);
+      ctx.fillText(l.h===-1?"⚠ ⬆ Springen!":"⚠",screenX(l.x,1),screenY(1)+34);
     }else{
       // Laserstrahl kommt auf Kamera zu
-      const z=l.z,eg=enemyGeom(),x0=eg.cx+(l.x-(l.a||0)*0.8)*W*0.16,y0=eg.baseY-170*eg.s,x1=screenX(l.x+(l.a||0)*0.65*z,z),y1=screenY(z);
+      const z=l.z,eg=enemyGeom(),x0=eg.cx+(l.x-(l.a||0)*0.8)*W*0.16,y0=eg.baseY-(170-(l.h||0)*55)*eg.s,x1=screenX(l.x+(l.a||0)*0.65*z,z),y1=screenY(z)-(l.h||0)*H*0.13*z;
       ctx.lineCap="round";
       ctx.strokeStyle="rgba(255,45,85,.35)";ctx.lineWidth=16*scaleAt(z)+4;
       ctx.beginPath();ctx.moveTo(x0,y0);ctx.lineTo(x1,y1);ctx.stroke();
@@ -314,7 +345,7 @@ function drawLasers(){
 function drawPhone(){
   let z=1;
   if(state==="takedown")z=1-Math.min(0.92,takedownT/1.2)*0.92;
-  const cx=screenX(playerX,z),runBob=state==="play"?Math.abs(Math.sin(time*9))*10:0,baseY=screenY(z)+H*0.035-runBob,s=scaleAt(z);
+  const cx=screenX(playerX,z),runBob=state==="play"?Math.abs(Math.sin(time*9))*10:0,jumpOff=jumpT>0?Math.sin((1-jumpT/0.62)*Math.PI)*H*0.16:0,baseY=screenY(z)+H*0.035-runBob-jumpOff,s=scaleAt(z);
   const pw=118*s*widthFrac,ph=196*s;
   const tilt=(playerTargetX-playerX)*0.35;
   // Schatten
@@ -382,6 +413,8 @@ function draw(){
       ctx.lineWidth=2+(i%3);ctx.beginPath();ctx.moveTo(xx,yy);ctx.lineTo(xx,yy+34+(i%4)*14);ctx.stroke();}}
   if(shake>0)ctx.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);
   drawBackground();drawLasers();drawNinja();drawPhone();drawPiecesAndParticles();
+  popups.forEach((pp,i)=>{ctx.globalAlpha=Math.max(0,1-pp.t/1.15);ctx.fillStyle=pp.color;ctx.font="900 24px system-ui";ctx.textAlign="center";
+    ctx.strokeStyle="rgba(10,5,22,.85)";ctx.lineWidth=5;const yy=H*0.40-pp.t*46-i*30;ctx.strokeText(pp.txt,W/2,yy);ctx.fillText(pp.txt,W/2,yy);ctx.globalAlpha=1;});
   ctx.restore();
   if(flash>0){ctx.fillStyle="rgba(255,45,85,"+(flash*0.28)+")";ctx.fillRect(0,0,W,H);}
 }
@@ -396,13 +429,15 @@ document.addEventListener("visibilitychange",()=>{last=performance.now();diag("S
 
 // Demo-Zustände nur für Screenshots/QA: ?demo=play|hit|takedown
 const demo=new URLSearchParams(location.search).get("demo");
-resize();reset();
+resize();requestAnimationFrame(resize);reset();
 if(demo){
   window.__demoFreeze=true;
   overlay.classList.add("hidden");state="play";dist=38;
   if(demo==="play"){lasers=[{x:-0.55,move:0,phase:"warn",t:0,warn:9,fire:.32,z:0,hitDone:false},{x:0.55,move:0,phase:"fire",t:.16,warn:.8,fire:.32,z:.5,a:.8,hitDone:false}];playerX=0.05;playerTargetX=0.05;}
   if(demo==="hit"){widthFrac=0.5;playerX=-0.4;playerTargetX=-0.4;flash=.7;pieces=[{x:W*0.62,y:H*0.55,vx:0,vy:0,rot:.6,vr:0,w:34,h:96,t:0}];lasers=[{x:-0.4,move:0,phase:"fire",t:.3,warn:.8,fire:.32,z:.95,a:-.7,hitDone:true}];}
   if(demo==="near"){dist=86;playerX=-0.25;playerTargetX=-0.25;lasers=[{x:0.45,move:0,phase:"warn",t:0,warn:9,fire:.32,z:0,hitDone:false},{x:-0.15,move:0,phase:"fire",t:.2,warn:.8,fire:.32,z:.55,hitDone:false}];}
+  if(demo==="jump"){jumpT=0.34;combo=6;bestCombo=6;score=180;lasers=[{x:0,h:-1,move:0,phase:"fire",t:.24,warn:.8,fire:.32,z:.72,hitDone:false}];}
+  if(demo==="combo"){combo=7;bestCombo=7;score=320;popups=[{txt:"Knapp! +75  Combo ×3",color:"#37e08b",t:.15}];}
   if(demo==="takedown"){state="takedown";takedownT=.85;dist=GOAL;widthFrac=.75;impactDone=true;}
   updateHud();
 }
