@@ -87,7 +87,7 @@ let state="menu"; // menu | play | takedown | win | lose
 let playerX=0,playerTargetX=0; // -1..1
 let widthFrac=1; // 1 = ganz, Treffer schneidet ab
 let dist=0,slow=1,slowHeld=false,time=0,shake=0,flash=0;
-let lasers=[],particles=[],pieces=[],attackTimer=1.2,patternIdx=0,takedownT=0;
+let lasers=[],particles=[],pieces=[],attackTimer=1.2,patternIdx=0,takedownT=0,impactDone=false;
 const PATTERNS=[
   {name:"Einzel-Laser",zones:[-0.55]},
   {name:"Doppel-Laser",zones:[-0.7,0.35]},
@@ -98,7 +98,7 @@ const PATTERNS=[
 ];
 function reset(){
   playerX=0;playerTargetX=0;widthFrac=1;dist=0;slow=1;lasers=[];particles=[];pieces=[];
-  attackTimer=1.4;patternIdx=0;takedownT=0;shake=0;flash=0;updateHud();
+  attackTimer=1.4;patternIdx=0;takedownT=0;impactDone=false;shake=0;flash=0;updateHud();
 }
 function updateHud(){
   fill.style.width=Math.min(100,dist/GOAL*100)+"%";
@@ -155,6 +155,12 @@ function hitPlayer(laser){
 function screenX(nx,z){const cx=W/2,spread=W*0.16+(W*0.42-W*0.16)*z;return cx+nx*spread;}
 function screenY(z){return H*0.24+(H*0.86-H*0.24)*Math.pow(z,1.35);}
 function scaleAt(z){return 0.22+0.78*z;}
+// Annäherung: Fortschritt macht den Gegner sichtbar größer und tiefer im Bild
+function progress(){return Math.max(0,Math.min(1,dist/GOAL));}
+function enemyGeom(){
+  const p=progress(),ease=p*p*(3-2*p);
+  return {p,cx:W/2,baseY:H*(0.235+0.175*ease),s:0.34+0.80*ease};
+}
 
 function update(dt){
   if(window.__demoFreeze){updateHud();return;}
@@ -178,7 +184,7 @@ function update(dt){
       if(l.move)l.x+=Math.sin(time*2.2)*l.move*gdt;
       if(l.phase==="warn"&&l.t>=l.warn){l.phase="fire";l.t=0;sfx("laser");}
       else if(l.phase==="fire"){
-        l.z=Math.min(1,l.t/l.fire);
+        const lt=Math.min(1,l.t/l.fire);l.z=lt*lt*(0.35+0.65*lt); // beschleunigt auf Kamera zu
         if(!l.hitDone&&l.z>=0.97){
           l.hitDone=true;
           const halfW=0.30*widthFrac+0.06;
@@ -192,6 +198,7 @@ function update(dt){
   }else if(state==="takedown"){
     takedownT+=dt;
     playerX+=(0-playerX)*Math.min(1,dt*5);
+    if(takedownT>0.55&&!impactDone){impactDone=true;shake=16;flash=0.7;sfx("hit");const g=enemyGeom();burst(g.cx,g.baseY-90*g.s,"#ffe95e",34);burst(g.cx,g.baseY-90*g.s,"#37e08b",20);}
     if(takedownT>1.5)endGame(true);
   }
   for(const p of particles){p.t+=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=520*dt;}
@@ -219,20 +226,36 @@ function drawBackground(){
   const floor=ctx.createLinearGradient(0,topY,0,botY);floor.addColorStop(0,"#3a2566");floor.addColorStop(1,"#1d1236");
   ctx.fillStyle=floor;ctx.beginPath();
   ctx.moveTo(screenX(-1.25,0),topY);ctx.lineTo(screenX(1.25,0),topY);ctx.lineTo(screenX(1.25,1),botY);ctx.lineTo(screenX(-1.25,1),botY);ctx.closePath();ctx.fill();
-  // Bodenlinien, bewegen sich auf Spieler zu
-  ctx.strokeStyle="rgba(150,110,255,.5)";ctx.lineWidth=2;
-  for(let i=0;i<9;i++){const z=((i/9)+(dist*0.02)%(1/9))%1;const y=screenY(z);ctx.beginPath();ctx.moveTo(screenX(-1.25,z),y);ctx.lineTo(screenX(1.25,z),y);ctx.stroke();}
+  // Bodenlinien rasen auf den Spieler zu (Vorwärtsbewegung sichtbar)
+  for(let i=0;i<11;i++){const z=Math.pow(((i/11)+(dist*0.055)%(1/11))%1,1.25);const y=screenY(z);
+    ctx.strokeStyle="rgba(170,125,255,"+(0.25+0.6*z)+")";ctx.lineWidth=1+4*z;
+    ctx.beginPath();ctx.moveTo(screenX(-1.25,z),y);ctx.lineTo(screenX(1.25,z),y);ctx.stroke();}
+  // Mittelstreifen
+  for(let i=0;i<8;i++){const z0=Math.pow(((i/8)+(dist*0.055)%(1/8))%1,1.25),z1=Math.min(1,z0+0.045);
+    ctx.strokeStyle="rgba(255,233,94,.8)";ctx.lineWidth=2+5*z0;ctx.lineCap="round";
+    ctx.beginPath();ctx.moveTo(screenX(0,z0),screenY(z0));ctx.lineTo(screenX(0,z1),screenY(z1));ctx.stroke();}
+  // Laternen/Säulen fliegen an den Seiten vorbei
+  for(let i=0;i<6;i++){const z=Math.pow(((i/6)+(dist*0.055)%(1/6))%1,1.3);const sc=scaleAt(z);
+    [-1.45,1.45].forEach(nx=>{const x=screenX(nx,z),y=screenY(z),h=120*sc;
+      ctx.strokeStyle="#2c1d4d";ctx.lineWidth=7*sc+1;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x,y-h);ctx.stroke();
+      const gl=ctx.createRadialGradient(x,y-h,0,x,y-h,34*sc);
+      gl.addColorStop(0,"rgba(255,210,90,.95)");gl.addColorStop(1,"rgba(255,210,90,0)");
+      ctx.fillStyle=gl;ctx.beginPath();ctx.arc(x,y-h,34*sc,0,7);ctx.fill();
+      ctx.fillStyle="#ffd25a";ctx.beginPath();ctx.arc(x,y-h,6*sc+1,0,7);ctx.fill();});}
   ctx.strokeStyle="rgba(255,210,90,.65)";ctx.lineWidth=3;
   [-1.25,1.25].forEach(nx=>{ctx.beginPath();ctx.moveTo(screenX(nx,0),topY);ctx.lineTo(screenX(nx,1),botY);ctx.stroke();});
-  // Ziel-Tor beim Ninja
-  ctx.strokeStyle="#37e08b";ctx.lineWidth=4;
-  ctx.beginPath();ctx.moveTo(screenX(-1.1,0),topY);ctx.lineTo(screenX(-1.1,0),topY-H*0.17);ctx.lineTo(screenX(1.1,0),topY-H*0.17);ctx.lineTo(screenX(1.1,0),topY);ctx.stroke();
+  // Ziel-Tor wächst mit der Annäherung
+  const g=enemyGeom(),gw=Math.min(W*0.46,W*(0.20+0.34*g.p)),gh=H*(0.15+0.20*g.p);
+  ctx.strokeStyle="#37e08b";ctx.lineWidth=3+5*g.p;
+  ctx.beginPath();ctx.moveTo(g.cx-gw,g.baseY);ctx.lineTo(g.cx-gw,g.baseY-gh);ctx.lineTo(g.cx+gw,g.baseY-gh);ctx.lineTo(g.cx+gw,g.baseY);ctx.stroke();
+  ctx.fillStyle="#37e08b";ctx.font="bold "+Math.round(13+9*g.p)+"px system-ui";ctx.textAlign="center";
+  ctx.fillText("ZIEL",g.cx,g.baseY-gh-8);
 }
 function drawNinja(){
-  const z=0,cx=screenX(0,z),baseY=screenY(z),s=scaleAt(z)*2.7;
+  const eg=enemyGeom(),cx=eg.cx,baseY=eg.baseY,s=eg.s;
   const bob=Math.sin(time*3)*4*s;
   const fallen=state==="takedown"||state==="win";
-  ctx.save();ctx.translate(cx,baseY+bob);if(fallen)ctx.rotate(Math.min(1.35,takedownT*2.2));
+  ctx.save();ctx.translate(cx-(fallen?Math.min(46,takedownT*60):0),baseY+bob);if(fallen)ctx.rotate(Math.min(0.95,takedownT*1.7));
   // Schatten
   ctx.fillStyle="rgba(0,0,0,.4)";ctx.beginPath();ctx.ellipse(0,4,44*s,10*s,0,0,7);ctx.fill();
   // Beine
@@ -261,9 +284,9 @@ function drawNinja(){
   ctx.beginPath();ctx.moveTo(58*s,-120*s-armSwing);ctx.lineTo(96*s,-158*s-armSwing);ctx.stroke();
   ctx.restore();
   // Namensschild
-  ctx.fillStyle="rgba(10,5,22,.75)";rr(cx-52,baseY+12,104,26,13);ctx.fill();
+  ctx.fillStyle="rgba(10,5,22,.75)";rr(cx-78,baseY+12,156,26,13);ctx.fill();
   ctx.fillStyle="#fff";ctx.font="bold 15px system-ui";ctx.textAlign="center";
-  ctx.fillText("🥷 Ninja",cx,baseY+30);
+  ctx.fillText("🥷 Ninja · noch "+Math.max(0,Math.ceil(GOAL-dist))+" m",cx,baseY+30);
 }
 function drawLasers(){
   for(const l of lasers){
@@ -275,12 +298,12 @@ function drawLasers(){
       ctx.moveTo(screenX(l.x-0.17,0),screenY(0));ctx.lineTo(screenX(l.x+0.17,0),screenY(0));
       ctx.lineTo(screenX(l.x+0.17,1),H);ctx.lineTo(screenX(l.x-0.17,1),H);ctx.closePath();ctx.fill();
       ctx.strokeStyle="rgba(255,80,110,.9)";ctx.lineWidth=2;ctx.setLineDash([7,7]);
-      ctx.beginPath();ctx.moveTo(screenX(l.x,0),screenY(0)-H*0.12);ctx.lineTo(screenX(l.x,1),screenY(1));ctx.stroke();ctx.setLineDash([]);
+      const eg2=enemyGeom();ctx.beginPath();ctx.moveTo(eg2.cx+l.x*W*0.10,eg2.baseY-105*eg2.s);ctx.lineTo(screenX(l.x,1),screenY(1));ctx.stroke();ctx.setLineDash([]);
       ctx.fillStyle="#ff5d7e";ctx.font="bold 26px system-ui";ctx.textAlign="center";
       ctx.fillText("⚠",screenX(l.x,1),screenY(1)+34);
     }else{
       // Laserstrahl kommt auf Kamera zu
-      const z=l.z,x0=screenX(l.x,0),y0=screenY(0)-H*0.12,x1=screenX(l.x,z),y1=screenY(z);
+      const z=l.z,eg=enemyGeom(),x0=eg.cx+l.x*W*0.10,y0=eg.baseY-105*eg.s,x1=screenX(l.x,z),y1=screenY(z);
       ctx.lineCap="round";
       ctx.strokeStyle="rgba(255,45,85,.35)";ctx.lineWidth=16*scaleAt(z)+4;
       ctx.beginPath();ctx.moveTo(x0,y0);ctx.lineTo(x1,y1);ctx.stroke();
@@ -297,7 +320,7 @@ function drawLasers(){
 function drawPhone(){
   let z=1;
   if(state==="takedown")z=1-Math.min(0.92,takedownT/1.2)*0.92;
-  const cx=screenX(playerX,z),baseY=screenY(z)+H*0.035,s=scaleAt(z);
+  const cx=screenX(playerX,z),runBob=state==="play"?Math.abs(Math.sin(time*9))*10:0,baseY=screenY(z)+H*0.035-runBob,s=scaleAt(z);
   const pw=118*s*widthFrac,ph=196*s;
   const tilt=(playerTargetX-playerX)*0.35;
   // Schatten
@@ -342,7 +365,6 @@ function drawPhone(){
     ctx.fillStyle="#ffe95e";ctx.font="900 "+Math.round(Math.min(54,W*0.13))+"px system-ui";ctx.textAlign="center";
     ctx.strokeStyle="#7b2ff7";ctx.lineWidth=7;
     ctx.strokeText("BESIEGT!",W/2,H*0.34);ctx.fillText("BESIEGT!",W/2,H*0.34);
-    burst(W/2,H*0.22,"#ffe95e",3);
   }
 }
 function drawPiecesAndParticles(){
@@ -360,6 +382,10 @@ function drawPiecesAndParticles(){
 }
 function draw(){
   ctx.save();
+  // Geschwindigkeitslinien am Rand (Vorwärtsfahrt)
+  if(state==="play"){ctx.strokeStyle="rgba(190,160,255,.35)";ctx.lineCap="round";
+    for(let i=0;i<10;i++){const side=i%2?1:-1,yy=((i*137+dist*260)%(H*0.9))+H*0.05,xx=side>0?W-14-(i*23)%40:14+(i*23)%40;
+      ctx.lineWidth=2+(i%3);ctx.beginPath();ctx.moveTo(xx,yy);ctx.lineTo(xx,yy+34+(i%4)*14);ctx.stroke();}}
   if(shake>0)ctx.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);
   drawBackground();drawLasers();drawNinja();drawPhone();drawPiecesAndParticles();
   ctx.restore();
@@ -387,7 +413,8 @@ if(demo){
   overlay.classList.add("hidden");state="play";dist=38;
   if(demo==="play"){lasers=[{x:-0.55,move:0,phase:"warn",t:0,warn:9,fire:.32,z:0,hitDone:false},{x:0.55,move:0,phase:"fire",t:.16,warn:.8,fire:.32,z:.5,hitDone:false}];playerX=0.05;playerTargetX=0.05;}
   if(demo==="hit"){widthFrac=0.5;playerX=-0.4;playerTargetX=-0.4;flash=.7;pieces=[{x:W*0.62,y:H*0.55,vx:0,vy:0,rot:.6,vr:0,w:34,h:96,t:0}];lasers=[{x:-0.4,move:0,phase:"fire",t:.3,warn:.8,fire:.32,z:.95,hitDone:true}];}
-  if(demo==="takedown"){state="takedown";takedownT=.85;dist=GOAL;widthFrac=.75;}
+  if(demo==="near"){dist=86;playerX=-0.25;playerTargetX=-0.25;lasers=[{x:0.45,move:0,phase:"warn",t:0,warn:9,fire:.32,z:0,hitDone:false},{x:-0.15,move:0,phase:"fire",t:.2,warn:.8,fire:.32,z:.55,hitDone:false}];}
+  if(demo==="takedown"){state="takedown";takedownT=.85;dist=GOAL;widthFrac=.75;impactDone=true;}
   updateHud();
 }
 diag("Boot Laser-Ausweichen");
