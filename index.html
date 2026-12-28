@@ -20,9 +20,7 @@
   #controls{display:flex;gap:10px;padding:10px 14px calc(env(safe-area-inset-bottom,0px) + 12px);background:#120a22;z-index:3}
   button{border:0;border-radius:16px;padding:15px 12px;font-size:17px;font-weight:800;color:#fff;background:#3a2566;cursor:pointer}
   button:active{transform:scale(.97)}
-  #slow{flex:1;background:linear-gradient(90deg,#7b2ff7,#f72f9b);position:relative;overflow:hidden}
-  #slowMeter{position:absolute;left:0;bottom:0;height:6px;background:#ffe95e;width:100%}
-  #slow span{position:relative;z-index:1}
+  #restart{flex:1;background:linear-gradient(90deg,#7b2ff7,#f72f9b)}
   .small{width:58px}
   #overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(8,4,18,.72);z-index:5;padding:22px}
   #card{background:#1d1236;border:2px solid #6d4fc2;border-radius:24px;padding:26px 22px;text-align:center;max-width:360px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.6)}
@@ -42,9 +40,8 @@
   </div>
   <canvas id="game"></canvas>
   <div id="controls">
-    <button id="slow" type="button"><span>⏳ Zeitlupe halten</span><div id="slowMeter"></div></button>
+    <button id="restart" type="button">↻ Neustart</button>
     <button id="sound" class="small" type="button" aria-label="Ton an oder aus">🔊</button>
-    <button id="restart" class="small" type="button" aria-label="Neustart">↻</button>
   </div>
 </div>
 <div id="overlay">
@@ -59,7 +56,7 @@
 const canvas=document.getElementById("game"),ctx=canvas.getContext("2d");
 const fill=document.getElementById("fill"),distEl=document.getElementById("dist"),livesEl=document.getElementById("lives");
 const overlay=document.getElementById("overlay"),cardTitle=document.getElementById("cardTitle"),cardText=document.getElementById("cardText"),playBtn=document.getElementById("play");
-const slowBtn=document.getElementById("slow"),slowMeter=document.getElementById("slowMeter"),soundBtn=document.getElementById("sound");
+const soundBtn=document.getElementById("sound");
 let W=0,H=0,DPR=1;
 function resize(){DPR=Math.min(2,window.devicePixelRatio||1);const r=canvas.getBoundingClientRect();W=r.width;H=r.height;canvas.width=Math.round(W*DPR);canvas.height=Math.round(H*DPR);ctx.setTransform(DPR,0,0,DPR,0,0);}
 window.addEventListener("resize",resize);
@@ -76,7 +73,6 @@ function sfx(name){
   else if(name==="warn")tone(880,.09,"square",.05);
   else if(name==="hit"){tone(300,.35,"sawtooth",.18,60);tone(1800,.18,"triangle",.12,300);}
   else if(name==="dodge")tone(660,.12,"sine",.08,990);
-  else if(name==="slow")tone(500,.3,"sine",.08,140);
   else if(name==="win"){[523,659,784,1046].forEach((f,i)=>setTimeout(()=>tone(f,.28,"triangle",.16),i*130));}
   else if(name==="lose")tone(220,.6,"sawtooth",.14,55);
 }
@@ -86,7 +82,7 @@ const GOAL=100;
 let state="menu"; // menu | play | takedown | win | lose
 let playerX=0,playerTargetX=0; // -1..1
 let widthFrac=1; // 1 = ganz, Treffer schneidet ab
-let dist=0,slow=1,slowHeld=false,time=0,shake=0,flash=0;
+let dist=0,time=0,shake=0,flash=0;
 let lasers=[],particles=[],pieces=[],attackTimer=1.2,patternIdx=0,takedownT=0,impactDone=false;
 const PATTERNS=[
   {name:"Diagonal",zones:[{x:-0.45,a:-0.7}]},
@@ -97,7 +93,7 @@ const PATTERNS=[
   {name:"Gitter",zones:[{x:-0.75,a:-0.6},{x:-0.25,a:0.6},{x:0.35,a:-0.6},{x:0.8,a:0.6}]}
 ];
 function reset(){
-  playerX=0;playerTargetX=0;widthFrac=1;dist=0;slow=1;lasers=[];particles=[];pieces=[];
+  playerX=0;playerTargetX=0;widthFrac=1;dist=0;lasers=[];particles=[];pieces=[];
   attackTimer=1.4;patternIdx=0;takedownT=0;impactDone=false;shake=0;flash=0;updateHud();
 }
 function updateHud(){
@@ -105,13 +101,12 @@ function updateHud(){
   distEl.textContent=Math.floor(dist)+" von "+GOAL+" m";
   const pct=Math.round(widthFrac*100);
   livesEl.textContent=widthFrac>=0.99?"Smartphone: ganz":("Smartphone: noch "+pct+" % breit");
-  slowMeter.style.width=Math.round(slow*100)+"%";
 }
 function startGame(){ensureAudio();reset();state="play";overlay.classList.add("hidden");diag("Start");}
 function endGame(win){
   state=win?"win":"lose";sfx(win?"win":"lose");diag(win?"Sieg":"Niederlage");
   cardTitle.textContent=win?"🏆 Finisher geschafft!":"💥 Zerschnitten!";
-  cardText.textContent=win?"Du hast den Ninja erreicht und mit einem Finisher besiegt. Dein Smartphone ist noch "+Math.round(widthFrac*100)+" % breit.":"Der Laser hat dich zu oft getroffen. Weiche früher aus und nutze die Zeitlupe.";
+  cardText.textContent=win?"Du hast den Ninja erreicht und mit einem Finisher besiegt. Dein Smartphone ist noch "+Math.round(widthFrac*100)+" % breit.":"Der Laser hat dich zu oft getroffen. Weiche früher aus und erreiche den Ninja.";
   playBtn.textContent="↻ Nochmal spielen";overlay.classList.remove("hidden");
 }
 playBtn.addEventListener("click",startGame);
@@ -126,10 +121,8 @@ canvas.addEventListener("pointermove",e=>{if(dragging)playerTargetX=pointerToX(e
 canvas.addEventListener("pointerup",()=>dragging=false);
 canvas.addEventListener("pointercancel",()=>dragging=false);
 const keys={};
-window.addEventListener("keydown",e=>{keys[e.key]=true;if(e.key===" "){slowHeld=true;e.preventDefault();}});
-window.addEventListener("keyup",e=>{keys[e.key]=false;if(e.key===" ")slowHeld=false;});
-slowBtn.addEventListener("pointerdown",e=>{e.preventDefault();ensureAudio();if(slow>0.02&&!slowHeld)sfx("slow");slowHeld=true;});
-["pointerup","pointerleave","pointercancel"].forEach(ev=>slowBtn.addEventListener(ev,()=>slowHeld=false));
+window.addEventListener("keydown",e=>{keys[e.key]=true;});
+window.addEventListener("keyup",e=>{keys[e.key]=false;});
 
 // Angriffe
 function spawnAttack(){
@@ -167,17 +160,14 @@ function enemyGeom(){
 function update(dt){
   if(window.__demoFreeze){updateHud();return;}
   time+=dt;
-  const slowActive=slowHeld&&slow>0&&state==="play";
-  if(slowActive)slow=Math.max(0,slow-dt/2.6);else slow=Math.min(1,slow+dt/7);
-  const ts=slowActive?0.24:1; // Zeitlupe
-  const gdt=dt*ts;
+  const gdt=dt;
   if(keys["ArrowLeft"])playerTargetX=Math.max(-1,playerTargetX-dt*2.2);
   if(keys["ArrowRight"])playerTargetX=Math.min(1,playerTargetX+dt*2.2);
   playerX+=(playerTargetX-playerX)*Math.min(1,dt*14);
   shake=Math.max(0,shake-dt*40);flash=Math.max(0,flash-dt*3);
 
   if(state==="play"){
-    dist+=gdt*7.5; // ca. 13 s bis zum Ziel ohne Zeitlupe
+    dist+=gdt*7.5; // ca. 13 s bis zum Ziel
     if(dist>=GOAL){dist=GOAL;state="takedown";takedownT=0;lasers=[];sfx("dodge");diag("Takedown");}
     attackTimer-=gdt;
     if(attackTimer<=0&&state==="play"){spawnAttack();attackTimer=Math.max(1.15,1.9-dist/GOAL*0.75);}
@@ -394,11 +384,6 @@ function draw(){
   drawBackground();drawLasers();drawNinja();drawPhone();drawPiecesAndParticles();
   ctx.restore();
   if(flash>0){ctx.fillStyle="rgba(255,45,85,"+(flash*0.28)+")";ctx.fillRect(0,0,W,H);}
-  if(slowHeld&&slow>0&&state==="play"){
-    ctx.fillStyle="rgba(80,180,255,.13)";ctx.fillRect(0,0,W,H);
-    ctx.fillStyle="#bfe6ff";ctx.font="bold 19px system-ui";ctx.textAlign="center";
-    ctx.fillText("⏳ Zeitlupe",W/2,30);
-  }
 }
 let last=performance.now();
 function frame(now){
@@ -407,7 +392,7 @@ function frame(now){
   update(dt);draw();
   requestAnimationFrame(frame);
 }
-document.addEventListener("visibilitychange",()=>{last=performance.now();slowHeld=false;diag("Sichtbarkeit gewechselt");});
+document.addEventListener("visibilitychange",()=>{last=performance.now();diag("Sichtbarkeit gewechselt");});
 
 // Demo-Zustände nur für Screenshots/QA: ?demo=play|hit|takedown
 const demo=new URLSearchParams(location.search).get("demo");
