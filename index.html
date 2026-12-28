@@ -17,9 +17,6 @@
   #dist{font-size:14px;font-weight:700;min-width:86px;text-align:right}
   #lives{font-size:15px;font-weight:700;margin-top:5px;text-align:center;color:#ffd7e8}
   #score{font-size:15px;font-weight:800;margin-top:2px;text-align:center;color:#ffe95e}
-  #controls{flex-wrap:wrap}
-  .act{flex:1;min-width:96px;background:#243b6b}
-  .act:disabled{opacity:.45}
   canvas{flex:1 1 auto;width:100vw;min-height:0;display:block}
   #controls{display:flex;gap:10px;padding:10px 14px calc(env(safe-area-inset-bottom,0px) + 12px);background:#120a22;z-index:3}
   button{border:0;border-radius:16px;padding:15px 12px;font-size:17px;font-weight:800;color:#fff;background:#3a2566;cursor:pointer}
@@ -38,14 +35,13 @@
 <div id="wrap">
   <div id="hud">
     <div id="goal">Weiche den Lasern aus und erreiche den Ninja!</div>
-    <div id="hint">Ziehen: links/rechts · Wisch hoch: Springen</div>
+    <div id="hint">Ziehen: links/rechts</div>
     <div id="barRow"><div id="bar"><div id="fill"></div></div><div id="dist">0 von 100 m</div></div>
     <div id="lives">Smartphone: ganz</div>
     <div id="score">Punkte: 0 · Combo: ×1</div>
   </div>
   <canvas id="game"></canvas>
   <div id="controls">
-    <button id="jump" class="act" type="button">⬆ Springen</button>
     <button id="restart" type="button">↻ Neustart</button>
     <button id="sound" class="small" type="button" aria-label="Ton an oder aus">🔊</button>
   </div>
@@ -53,7 +49,7 @@
 <div id="overlay">
   <div id="card">
     <h1 id="cardTitle">Laser-Ausweichen</h1>
-    <p id="cardText">Du bist das Smartphone. Der Ninja schießt Laser auf dich. Ziehe dich nach links und rechts, springe über tiefe Laser. Knappes Ausweichen und fehlerfreie Serien geben Combo-Punkte. Jeder Treffer schneidet ein Stück von dir ab und beendet die Combo!</p>
+    <p id="cardText">Du bist das Smartphone. Der Ninja schießt Laser auf dich. Ziehe dich nach links und rechts aus den Laserbahnen. Knappes Ausweichen und fehlerfreie Serien geben Combo-Punkte. Jeder Treffer schneidet ein Stück von dir ab und beendet die Combo!</p>
     <button id="play" type="button">▶ Spielen</button>
   </div>
 </div>
@@ -79,7 +75,6 @@ function sfx(name){
   else if(name==="warn")tone(880,.09,"square",.05);
   else if(name==="hit"){tone(300,.35,"sawtooth",.18,60);tone(1800,.18,"triangle",.12,300);}
   else if(name==="dodge")tone(660,.12,"sine",.08,990);
-  else if(name==="jump")tone(420,.18,"sine",.1,880);
   else if(name==="near")tone(990,.14,"triangle",.12,1480);
   else if(name==="win"){[523,659,784,1046].forEach((f,i)=>setTimeout(()=>tone(f,.28,"triangle",.16),i*130));}
   else if(name==="lose")tone(220,.6,"sawtooth",.14,55);
@@ -92,18 +87,18 @@ let playerX=0,playerTargetX=0; // -1..1
 let widthFrac=1; // 1 = ganz, Treffer schneidet ab
 let dist=0,time=0,shake=0,flash=0;
 let lasers=[],particles=[],pieces=[],attackTimer=1.2,patternIdx=0,takedownT=0,impactDone=false;
-let jumpT=0,score=0,combo=0,bestCombo=0,popups=[];
+let score=0,combo=0,bestCombo=0,popups=[];
 const PATTERNS=[
   {name:"Diagonal",zones:[{x:-0.45,a:-0.7,h:0}]},
-  {name:"Tief",zones:[{x:0,a:0,h:-1}]},
+  {name:"Mitte",zones:[{x:0,a:0,h:0}]},
   {name:"Kreuz",zones:[{x:-0.35,a:-0.8,h:0},{x:0.35,a:0.8,h:0}]},
-  {name:"Doppel",zones:[{x:-0.7,a:-0.4,h:0},{x:0.55,a:0.4,h:-1}]},
+  {name:"Doppel",zones:[{x:-0.7,a:-0.4,h:0},{x:0.55,a:0.4,h:0}]},
   {name:"Engpass",zones:[{x:-0.3,a:0.9,h:0},{x:0.6,a:-0.9,h:0}]},
-  {name:"Gitter",zones:[{x:-0.75,a:-0.6,h:0},{x:-0.25,a:0.6,h:-1},{x:0.35,a:-0.6,h:0},{x:0.8,a:0.6,h:0}]}
+  {name:"Gitter",zones:[{x:-0.8,a:-0.6,h:0},{x:-0.35,a:0.6,h:0},{x:0.45,a:-0.6,h:0},{x:0.85,a:0.6,h:0}]}
 ];
 function reset(){
   playerX=0;playerTargetX=0;widthFrac=1;dist=0;lasers=[];particles=[];pieces=[];
-  attackTimer=1.4;patternIdx=0;takedownT=0;impactDone=false;shake=0;flash=0;jumpT=0;score=0;combo=0;bestCombo=0;popups=[];updateHud();
+  attackTimer=1.4;patternIdx=0;takedownT=0;impactDone=false;shake=0;flash=0;score=0;combo=0;bestCombo=0;popups=[];updateHud();
 }
 function updateHud(){
   fill.style.width=Math.min(100,dist/GOAL*100)+"%";
@@ -124,24 +119,20 @@ document.getElementById("restart").addEventListener("click",()=>{ensureAudio();i
 soundBtn.addEventListener("click",()=>{soundOn=!soundOn;soundBtn.textContent=soundOn?"🔊":"🔇";if(soundOn)ensureAudio();});
 
 // Steuerung: Ziehen links/rechts + Tastatur
-function doJump(){if(state==="play"&&jumpT<=0){jumpT=0.62;sfx("jump");}}
 function popup(txt,color){popups.push({txt,color:color||"#ffe95e",t:0});}
 function addScore(base,label){
   combo++;bestCombo=Math.max(bestCombo,combo);
   const mult=1+Math.floor(combo/3),pts=base*mult;score+=pts;
   popup((label?label+" ":"")+"+"+pts+(mult>1?"  Combo ×"+mult:""),label?"#37e08b":"#ffe95e");
 }
-document.getElementById("jump").addEventListener("click",()=>{ensureAudio();doJump();});
-let dragging=false,dragStartY=0,dragStartX=0;
+let dragging=false;
 function pointerToX(clientX){const r=canvas.getBoundingClientRect();return Math.max(-1,Math.min(1,((clientX-r.left)/r.width)*2-1));}
-canvas.addEventListener("pointerdown",e=>{ensureAudio();dragging=true;dragStartY=e.clientY;dragStartX=e.clientX;playerTargetX=pointerToX(e.clientX);canvas.setPointerCapture(e.pointerId);});
-canvas.addEventListener("pointermove",e=>{if(!dragging)return;playerTargetX=pointerToX(e.clientX);
-  const dy=e.clientY-dragStartY;
-  if(dy<-55){doJump();dragStartY=e.clientY;}});
+canvas.addEventListener("pointerdown",e=>{ensureAudio();dragging=true;playerTargetX=pointerToX(e.clientX);canvas.setPointerCapture(e.pointerId);});
+canvas.addEventListener("pointermove",e=>{if(!dragging)return;playerTargetX=pointerToX(e.clientX);});
 canvas.addEventListener("pointerup",()=>dragging=false);
 canvas.addEventListener("pointercancel",()=>dragging=false);
 const keys={};
-window.addEventListener("keydown",e=>{keys[e.key]=true;if(e.key==="ArrowUp"||e.key===" "){ensureAudio();doJump();e.preventDefault();}});
+window.addEventListener("keydown",e=>{keys[e.key]=true;});
 window.addEventListener("keyup",e=>{keys[e.key]=false;});
 
 // Angriffe
@@ -184,7 +175,7 @@ function update(dt){
   if(keys["ArrowLeft"])playerTargetX=Math.max(-1,playerTargetX-dt*2.2);
   if(keys["ArrowRight"])playerTargetX=Math.min(1,playerTargetX+dt*2.2);
   playerX+=(playerTargetX-playerX)*Math.min(1,dt*14);
-  shake=Math.max(0,shake-dt*40);flash=Math.max(0,flash-dt*3);jumpT=Math.max(0,jumpT-dt);for(const pp of popups)pp.t+=dt;popups=popups.filter(pp=>pp.t<1.15);
+  shake=Math.max(0,shake-dt*40);flash=Math.max(0,flash-dt*3);for(const pp of popups)pp.t+=dt;popups=popups.filter(pp=>pp.t<1.15);
 
   if(state==="play"){
     dist+=gdt*7.5; // ca. 13 s bis zum Ziel
@@ -201,11 +192,9 @@ function update(dt){
           l.hitDone=true;
           const halfW=0.30*widthFrac+0.06;
           const gap=Math.abs(playerX-l.x)-halfW;
-          let avoided;
-          if(l.h===-1)avoided=jumpT>0.08;          // tiefer Laser: springen
-          else avoided=gap>=0;                      // normal: seitlich ausweichen
+          const avoided=gap>=0; // seitlich ausweichen
           if(!avoided)hitPlayer(l);
-          else if(l.h===0&&gap<0.16){sfx("near");addScore(25,"Knapp!");burst(screenX(playerX,1),H*0.72,"#ffe95e",14);}
+          else if(gap<0.16){sfx("near");addScore(25,"Knapp!");burst(screenX(playerX,1),H*0.72,"#ffe95e",14);}
           else{sfx("dodge");addScore(10);burst(screenX(playerX,1),H*0.72,"#37e08b",8);}
         }
         if(l.t>=l.fire+0.12)l.dead=true;
@@ -325,7 +314,7 @@ function drawLasers(){
       ctx.strokeStyle="rgba(255,80,110,.9)";ctx.lineWidth=2;ctx.setLineDash([7,7]);
       const eg2=enemyGeom();ctx.beginPath();ctx.moveTo(eg2.cx+(l.x-(l.a||0)*0.7)*W*0.14,eg2.baseY-150*eg2.s);ctx.lineTo(screenX(l.x+(l.a||0)*0.55,1),screenY(1));ctx.stroke();ctx.setLineDash([]);
       ctx.fillStyle="#ff5d7e";ctx.font="bold 26px system-ui";ctx.textAlign="center";
-      ctx.fillText(l.h===-1?"⚠ ⬆ Springen!":"⚠",screenX(l.x,1),screenY(1)+34);
+      ctx.fillText("⚠",screenX(l.x,1),screenY(1)+34);
     }else{
       // Laserstrahl kommt auf Kamera zu
       const z=l.z,eg=enemyGeom(),x0=eg.cx+(l.x-(l.a||0)*0.8)*W*0.16,y0=eg.baseY-(170-(l.h||0)*55)*eg.s,x1=screenX(l.x+(l.a||0)*0.65*z,z),y1=screenY(z)-(l.h||0)*H*0.13*z;
@@ -345,7 +334,7 @@ function drawLasers(){
 function drawPhone(){
   let z=1;
   if(state==="takedown")z=1-Math.min(0.92,takedownT/1.2)*0.92;
-  const cx=screenX(playerX,z),runBob=state==="play"?Math.abs(Math.sin(time*9))*10:0,jumpOff=jumpT>0?Math.sin((1-jumpT/0.62)*Math.PI)*H*0.16:0,baseY=screenY(z)+H*0.035-runBob-jumpOff,s=scaleAt(z);
+  const cx=screenX(playerX,z),runBob=state==="play"?Math.abs(Math.sin(time*9))*10:0,baseY=screenY(z)+H*0.035-runBob,s=scaleAt(z);
   const pw=118*s*widthFrac,ph=196*s;
   const tilt=(playerTargetX-playerX)*0.35;
   // Schatten
@@ -436,7 +425,6 @@ if(demo){
   if(demo==="play"){lasers=[{x:-0.55,move:0,phase:"warn",t:0,warn:9,fire:.32,z:0,hitDone:false},{x:0.55,move:0,phase:"fire",t:.16,warn:.8,fire:.32,z:.5,a:.8,hitDone:false}];playerX=0.05;playerTargetX=0.05;}
   if(demo==="hit"){widthFrac=0.5;playerX=-0.4;playerTargetX=-0.4;flash=.7;pieces=[{x:W*0.62,y:H*0.55,vx:0,vy:0,rot:.6,vr:0,w:34,h:96,t:0}];lasers=[{x:-0.4,move:0,phase:"fire",t:.3,warn:.8,fire:.32,z:.95,a:-.7,hitDone:true}];}
   if(demo==="near"){dist=86;playerX=-0.25;playerTargetX=-0.25;lasers=[{x:0.45,move:0,phase:"warn",t:0,warn:9,fire:.32,z:0,hitDone:false},{x:-0.15,move:0,phase:"fire",t:.2,warn:.8,fire:.32,z:.55,hitDone:false}];}
-  if(demo==="jump"){jumpT=0.34;combo=6;bestCombo=6;score=180;lasers=[{x:0,h:-1,move:0,phase:"fire",t:.24,warn:.8,fire:.32,z:.72,hitDone:false}];}
   if(demo==="combo"){combo=7;bestCombo=7;score=320;popups=[{txt:"Knapp! +75  Combo ×3",color:"#37e08b",t:.15}];}
   if(demo==="takedown"){state="takedown";takedownT=.85;dist=GOAL;widthFrac=.75;impactDone=true;}
   updateHud();
