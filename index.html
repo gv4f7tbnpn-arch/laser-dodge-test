@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Laser-Ausweichen</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;overflow:hidden;background:#0b0714;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#fff;touch-action:none;user-select:none;-webkit-user-select:none}
+  #wrap{position:fixed;inset:0;display:flex;flex-direction:column}
+  #hud{padding:calc(env(safe-area-inset-top,0px) + 10px) 14px 6px;background:linear-gradient(#1b1030,#120a22);z-index:3}
+  #goal{font-size:21px;font-weight:800;text-align:center;letter-spacing:.2px}
+  #hint{font-size:14px;text-align:center;color:#d8ccff;margin-top:2px}
+  #barRow{display:flex;align-items:center;gap:10px;margin-top:8px}
+  #bar{flex:1;height:14px;border-radius:8px;background:#2c1d4d;overflow:hidden;border:1px solid #5b4396}
+  #fill{height:100%;width:0%;background:linear-gradient(90deg,#37e08b,#b6ff5e);border-radius:8px;transition:width .15s linear}
+  #dist{font-size:14px;font-weight:700;min-width:86px;text-align:right}
+  #lives{font-size:15px;font-weight:700;margin-top:5px;text-align:center;color:#ffd7e8}
+  canvas{flex:1;width:100%;display:block}
+  #controls{display:flex;gap:10px;padding:10px 14px calc(env(safe-area-inset-bottom,0px) + 12px);background:#120a22;z-index:3}
+  button{border:0;border-radius:16px;padding:15px 12px;font-size:17px;font-weight:800;color:#fff;background:#3a2566;cursor:pointer}
+  button:active{transform:scale(.97)}
+  #slow{flex:1;background:linear-gradient(90deg,#7b2ff7,#f72f9b);position:relative;overflow:hidden}
+  #slowMeter{position:absolute;left:0;bottom:0;height:6px;background:#ffe95e;width:100%}
+  #slow span{position:relative;z-index:1}
+  .small{width:58px}
+  #overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(8,4,18,.72);z-index:5;padding:22px}
+  #card{background:#1d1236;border:2px solid #6d4fc2;border-radius:24px;padding:26px 22px;text-align:center;max-width:360px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+  #card h1{margin:0 0 10px;font-size:30px}
+  #card p{margin:0 0 18px;font-size:17px;line-height:1.45;color:#e6ddff}
+  #play{width:100%;font-size:21px;padding:17px;background:linear-gradient(90deg,#37e08b,#1db954);color:#06280f}
+  .hidden{display:none!important}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="hud">
+    <div id="goal">Weiche den Lasern aus und erreiche den Ninja!</div>
+    <div id="hint">Ziehe das Smartphone nach links und rechts</div>
+    <div id="barRow"><div id="bar"><div id="fill"></div></div><div id="dist">0 von 100 m</div></div>
+    <div id="lives">Smartphone: ganz</div>
+  </div>
+  <canvas id="game"></canvas>
+  <div id="controls">
+    <button id="slow" type="button"><span>⏳ Zeitlupe halten</span><div id="slowMeter"></div></button>
+    <button id="sound" class="small" type="button" aria-label="Ton an oder aus">🔊</button>
+    <button id="restart" class="small" type="button" aria-label="Neustart">↻</button>
+  </div>
+</div>
+<div id="overlay">
+  <div id="card">
+    <h1 id="cardTitle">Laser-Ausweichen</h1>
+    <p id="cardText">Du bist das Smartphone. Der Ninja schießt Laser auf dich. Ziehe dich nach links und rechts, weiche aus und erreiche das Ende. Jeder Treffer schneidet ein Stück von dir ab!</p>
+    <button id="play" type="button">▶ Spielen</button>
+  </div>
+</div>
+<script>
+"use strict";
+const canvas=document.getElementById("game"),ctx=canvas.getContext("2d");
+const fill=document.getElementById("fill"),distEl=document.getElementById("dist"),livesEl=document.getElementById("lives");
+const overlay=document.getElementById("overlay"),cardTitle=document.getElementById("cardTitle"),cardText=document.getElementById("cardText"),playBtn=document.getElementById("play");
+const slowBtn=document.getElementById("slow"),slowMeter=document.getElementById("slowMeter"),soundBtn=document.getElementById("sound");
+let W=0,H=0,DPR=1;
+function resize(){DPR=Math.min(2,window.devicePixelRatio||1);const r=canvas.getBoundingClientRect();W=r.width;H=r.height;canvas.width=Math.round(W*DPR);canvas.height=Math.round(H*DPR);ctx.setTransform(DPR,0,0,DPR,0,0);}
+window.addEventListener("resize",resize);
+
+// Diagnose-Log nur lokal (Checkliste 8b, teilweise)
+function diag(msg){try{const k="laser-dodge-diag";const a=JSON.parse(localStorage.getItem(k)||"[]");a.push(new Date().toISOString()+" "+msg);localStorage.setItem(k,JSON.stringify(a.slice(-20)));}catch(e){}}
+
+// Ton: Synth, startet erst nach Berührung
+let audio=null,soundOn=true;
+function ensureAudio(){if(!audio){try{audio=new (window.AudioContext||window.webkitAudioContext)();diag("Audio bereit");}catch(e){diag("Audio nicht verfügbar");}}if(audio&&audio.state==="suspended")audio.resume();}
+function tone(freq,dur,type,vol,slideTo){if(!soundOn||!audio)return;const t=audio.currentTime,o=audio.createOscillator(),g=audio.createGain();o.type=type||"sine";o.frequency.setValueAtTime(freq,t);if(slideTo)o.frequency.exponentialRampToValueAtTime(Math.max(30,slideTo),t+dur);g.gain.setValueAtTime(vol||.15,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);o.connect(g).connect(audio.destination);o.start(t);o.stop(t+dur);}
+function sfx(name){
+  if(name==="laser")tone(1400,.22,"sawtooth",.07,180);
+  else if(name==="warn")tone(880,.09,"square",.05);
+  else if(name==="hit"){tone(300,.35,"sawtooth",.18,60);tone(1800,.18,"triangle",.12,300);}
+  else if(name==="dodge")tone(660,.12,"sine",.08,990);
+  else if(name==="slow")tone(500,.3,"sine",.08,140);
+  else if(name==="win"){[523,659,784,1046].forEach((f,i)=>setTimeout(()=>tone(f,.28,"triangle",.16),i*130));}
+  else if(name==="lose")tone(220,.6,"sawtooth",.14,55);
+}
+
+// Spielstand
+const GOAL=100;
+let state="menu"; // menu | play | takedown | win | lose
+let playerX=0,playerTargetX=0; // -1..1
+let widthFrac=1; // 1 = ganz, Treffer schneidet ab
+let dist=0,slow=1,slowHeld=false,time=0,shake=0,flash=0;
+let lasers=[],particles=[],pieces=[],attackTimer=1.2,patternIdx=0,takedownT=0;
+const PATTERNS=[
+  {name:"Einzel-Laser",zones:[-0.55]},
+  {name:"Doppel-Laser",zones:[-0.7,0.35]},
+  {name:"Mitte frei",zones:[-0.75,0.75]},
+  {name:"Dreifach-Laser",zones:[-0.75,0,0.75]},
+  {name:"Engpass",zones:[-0.35,0.55]},
+  {name:"Kreuzfeuer",zones:[-0.6,0.6],move:0.45}
+];
+function reset(){
+  playerX=0;playerTargetX=0;widthFrac=1;dist=0;slow=1;lasers=[];particles=[];pieces=[];
+  attackTimer=1.4;patternIdx=0;takedownT=0;shake=0;flash=0;updateHud();
+}
+function updateHud(){
+  fill.style.width=Math.min(100,dist/GOAL*100)+"%";
+  distEl.textContent=Math.floor(dist)+" von "+GOAL+" m";
+  const pct=Math.round(widthFrac*100);
+  livesEl.textContent=widthFrac>=0.99?"Smartphone: ganz":("Smartphone: noch "+pct+" % breit");
+  slowMeter.style.width=Math.round(slow*100)+"%";
+}
+function startGame(){ensureAudio();reset();state="play";overlay.classList.add("hidden");diag("Start");}
+function endGame(win){
+  state=win?"win":"lose";sfx(win?"win":"lose");diag(win?"Sieg":"Niederlage");
+  cardTitle.textContent=win?"🏆 Finisher geschafft!":"💥 Zerschnitten!";
+  cardText.textContent=win?"Du hast den Ninja erreicht und mit einem Finisher besiegt. Dein Smartphone ist noch "+Math.round(widthFrac*100)+" % breit.":"Der Laser hat dich zu oft getroffen. Weiche früher aus und nutze die Zeitlupe.";
+  playBtn.textContent="↻ Nochmal spielen";overlay.classList.remove("hidden");
+}
+playBtn.addEventListener("click",startGame);
+document.getElementById("restart").addEventListener("click",()=>{ensureAudio();if(state==="menu"){startGame();}else{reset();state="play";overlay.classList.add("hidden");}});
+soundBtn.addEventListener("click",()=>{soundOn=!soundOn;soundBtn.textContent=soundOn?"🔊":"🔇";if(soundOn)ensureAudio();});
+
+// Steuerung: Ziehen links/rechts + Tastatur
+let dragging=false;
+function pointerToX(clientX){const r=canvas.getBoundingClientRect();return Math.max(-1,Math.min(1,((clientX-r.left)/r.width)*2-1));}
+canvas.addEventListener("pointerdown",e=>{ensureAudio();dragging=true;playerTargetX=pointerToX(e.clientX);canvas.setPointerCapture(e.pointerId);});
+canvas.addEventListener("pointermove",e=>{if(dragging)playerTargetX=pointerToX(e.clientX);});
+canvas.addEventListener("pointerup",()=>dragging=false);
+canvas.addEventListener("pointercancel",()=>dragging=false);
+const keys={};
+window.addEventListener("keydown",e=>{keys[e.key]=true;if(e.key===" "){slowHeld=true;e.preventDefault();}});
+window.addEventListener("keyup",e=>{keys[e.key]=false;if(e.key===" ")slowHeld=false;});
+slowBtn.addEventListener("pointerdown",e=>{e.preventDefault();ensureAudio();if(slow>0.02&&!slowHeld)sfx("slow");slowHeld=true;});
+["pointerup","pointerleave","pointercancel"].forEach(ev=>slowBtn.addEventListener(ev,()=>slowHeld=false));
+
+// Angriffe
+function spawnAttack(){
+  const p=PATTERNS[patternIdx%PATTERNS.length];patternIdx++;
+  const speedUp=Math.min(0.45,dist/GOAL*0.45);
+  p.zones.forEach(z=>{
+    lasers.push({x:z,move:p.move||0,phase:"warn",t:0,warn:0.85-speedUp*0.5,fire:0.32,z:0,hitDone:false});
+  });
+  sfx("warn");
+}
+function burst(x,y,color,n){for(let i=0;i<(n||18);i++){const a=Math.random()*Math.PI*2,s=60+Math.random()*220;particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-60,life:.6+Math.random()*.4,t:0,color,r:2+Math.random()*4});}}
+function hitPlayer(laser){
+  widthFrac=Math.max(0,widthFrac-0.25);shake=14;flash=1;sfx("hit");
+  const px=screenX(playerX,1),py=H*0.78;
+  burst(px,py,"#ff4d7e",26);burst(px,py,"#ffe95e",14);
+  pieces.push({x:px+40,y:py-70,vx:190,vy:-160,rot:0,vr:7,w:34,h:96,t:0});
+  diag("Treffer, Breite "+Math.round(widthFrac*100)+"%");
+  updateHud();
+  if(widthFrac<=0.01)endGame(false);
+}
+
+// Perspektive: z=0 Ninja (fern), z=1 Spieler (nah)
+function screenX(nx,z){const cx=W/2,spread=W*0.16+(W*0.42-W*0.16)*z;return cx+nx*spread;}
+function screenY(z){return H*0.24+(H*0.86-H*0.24)*Math.pow(z,1.35);}
+function scaleAt(z){return 0.22+0.78*z;}
+
+function update(dt){
+  if(window.__demoFreeze){updateHud();return;}
+  time+=dt;
+  const slowActive=slowHeld&&slow>0&&state==="play";
+  if(slowActive)slow=Math.max(0,slow-dt/2.6);else slow=Math.min(1,slow+dt/7);
+  const ts=slowActive?0.24:1; // Zeitlupe
+  const gdt=dt*ts;
+  if(keys["ArrowLeft"])playerTargetX=Math.max(-1,playerTargetX-dt*2.2);
+  if(keys["ArrowRight"])playerTargetX=Math.min(1,playerTargetX+dt*2.2);
+  playerX+=(playerTargetX-playerX)*Math.min(1,dt*14);
+  shake=Math.max(0,shake-dt*40);flash=Math.max(0,flash-dt*3);
+
+  if(state==="play"){
+    dist+=gdt*7.5; // ca. 13 s bis zum Ziel ohne Zeitlupe
+    if(dist>=GOAL){dist=GOAL;state="takedown";takedownT=0;lasers=[];sfx("dodge");diag("Takedown");}
+    attackTimer-=gdt;
+    if(attackTimer<=0&&state==="play"){spawnAttack();attackTimer=Math.max(1.15,1.9-dist/GOAL*0.75);}
+    for(const l of lasers){
+      l.t+=gdt;
+      if(l.move)l.x+=Math.sin(time*2.2)*l.move*gdt;
+      if(l.phase==="warn"&&l.t>=l.warn){l.phase="fire";l.t=0;sfx("laser");}
+      else if(l.phase==="fire"){
+        l.z=Math.min(1,l.t/l.fire);
+        if(!l.hitDone&&l.z>=0.97){
+          l.hitDone=true;
+          const halfW=0.30*widthFrac+0.06;
+          if(Math.abs(playerX-l.x)<halfW)hitPlayer(l);
+          else{sfx("dodge");burst(screenX(playerX,1),H*0.72,"#37e08b",8);}
+        }
+        if(l.t>=l.fire+0.12)l.dead=true;
+      }
+    }
+    lasers=lasers.filter(l=>!l.dead);
+  }else if(state==="takedown"){
+    takedownT+=dt;
+    playerX+=(0-playerX)*Math.min(1,dt*5);
+    if(takedownT>1.5)endGame(true);
+  }
+  for(const p of particles){p.t+=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=520*dt;}
+  particles=particles.filter(p=>p.t<p.life);
+  for(const p of pieces){p.t+=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=900*dt;p.rot+=p.vr*dt;}
+  pieces=pieces.filter(p=>p.t<1.4);
+  updateHud();
+}
+
+// Zeichnen
+function rr(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+function drawBackground(){
+  const sky=ctx.createLinearGradient(0,0,0,H);sky.addColorStop(0,"#241040");sky.addColorStop(.55,"#170b2e");sky.addColorStop(1,"#0b0714");
+  ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+  // Mond + Sterne
+  ctx.fillStyle="#f5eeda";ctx.beginPath();ctx.arc(W*0.82,H*0.09,24,0,7);ctx.fill();
+  ctx.fillStyle="#241040";ctx.beginPath();ctx.arc(W*0.82+11,H*0.09-6,20,0,7);ctx.fill();
+  ctx.fillStyle="rgba(255,255,255,.75)";
+  for(let i=0;i<40;i++){const sx=(i*97)%W,sy=(i*53)%(H*0.3);ctx.fillRect(sx,sy,2,2);}
+  // Dächer-Silhouetten (Ninja-Welt)
+  ctx.fillStyle="#120826";
+  ctx.beginPath();ctx.moveTo(0,H*0.30);ctx.lineTo(W*0.18,H*0.20);ctx.lineTo(W*0.36,H*0.30);ctx.lineTo(W*0.64,H*0.30);ctx.lineTo(W*0.82,H*0.20);ctx.lineTo(W,H*0.30);ctx.lineTo(W,H);ctx.lineTo(0,H);ctx.closePath();ctx.fill();
+  // Korridor / Boden in Perspektive
+  const topY=screenY(0),botY=H;
+  const floor=ctx.createLinearGradient(0,topY,0,botY);floor.addColorStop(0,"#3a2566");floor.addColorStop(1,"#1d1236");
+  ctx.fillStyle=floor;ctx.beginPath();
+  ctx.moveTo(screenX(-1.25,0),topY);ctx.lineTo(screenX(1.25,0),topY);ctx.lineTo(screenX(1.25,1),botY);ctx.lineTo(screenX(-1.25,1),botY);ctx.closePath();ctx.fill();
+  // Bodenlinien, bewegen sich auf Spieler zu
+  ctx.strokeStyle="rgba(150,110,255,.5)";ctx.lineWidth=2;
+  for(let i=0;i<9;i++){const z=((i/9)+(dist*0.02)%(1/9))%1;const y=screenY(z);ctx.beginPath();ctx.moveTo(screenX(-1.25,z),y);ctx.lineTo(screenX(1.25,z),y);ctx.stroke();}
+  ctx.strokeStyle="rgba(255,210,90,.65)";ctx.lineWidth=3;
+  [-1.25,1.25].forEach(nx=>{ctx.beginPath();ctx.moveTo(screenX(nx,0),topY);ctx.lineTo(screenX(nx,1),botY);ctx.stroke();});
+  // Ziel-Tor beim Ninja
+  ctx.strokeStyle="#37e08b";ctx.lineWidth=4;
+  ctx.beginPath();ctx.moveTo(screenX(-1.1,0),topY);ctx.lineTo(screenX(-1.1,0),topY-H*0.17);ctx.lineTo(screenX(1.1,0),topY-H*0.17);ctx.lineTo(screenX(1.1,0),topY);ctx.stroke();
+}
+function drawNinja(){
+  const z=0,cx=screenX(0,z),baseY=screenY(z),s=scaleAt(z)*2.7;
+  const bob=Math.sin(time*3)*4*s;
+  const fallen=state==="takedown"||state==="win";
+  ctx.save();ctx.translate(cx,baseY+bob);if(fallen)ctx.rotate(Math.min(1.35,takedownT*2.2));
+  // Schatten
+  ctx.fillStyle="rgba(0,0,0,.4)";ctx.beginPath();ctx.ellipse(0,4,44*s,10*s,0,0,7);ctx.fill();
+  // Beine
+  ctx.fillStyle="#2e1c52";
+  ctx.fillRect(-26*s,-52*s,18*s,52*s);ctx.fillRect(8*s,-52*s,18*s,52*s);
+  // Körper
+  ctx.fillStyle="#4a2f86";rr(-34*s,-118*s,68*s,72*s,16*s);ctx.fill();
+  ctx.fillStyle="#f72f9b";ctx.fillRect(-34*s,-62*s,68*s,10*s); // Gürtel
+  // Arme (Wurfpose)
+  ctx.strokeStyle="#4a2f86";ctx.lineWidth=17*s;ctx.lineCap="round";
+  const armSwing=state==="play"?Math.sin(time*5)*14*s:0;
+  ctx.beginPath();ctx.moveTo(-30*s,-104*s);ctx.lineTo(-62*s,-78*s+armSwing);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(30*s,-104*s);ctx.lineTo(62*s,-118*s-armSwing);ctx.stroke();
+  // Kopf mit Maske
+  ctx.fillStyle="#f2c79b";ctx.beginPath();ctx.arc(0,-142*s,30*s,0,7);ctx.fill();
+  ctx.fillStyle="#171126";ctx.beginPath();ctx.arc(0,-150*s,31*s,Math.PI,0);ctx.fill();
+  ctx.fillRect(-31*s,-152*s,62*s,16*s);
+  ctx.fillStyle="#e63950";ctx.fillRect(-31*s,-166*s,62*s,11*s); // Stirnband
+  ctx.fillStyle="#e63950";ctx.beginPath();ctx.moveTo(28*s,-162*s);ctx.lineTo(58*s,-146*s+Math.sin(time*6)*5*s);ctx.lineTo(30*s,-150*s);ctx.closePath();ctx.fill();
+  // Augen
+  ctx.fillStyle="#171126";
+  if(fallen){ctx.font="bold "+Math.round(17*s)+"px system-ui";ctx.textAlign="center";ctx.fillText("× ×",0,-140*s);}
+  else{ctx.beginPath();ctx.arc(-11*s,-144*s,3.4*s,0,7);ctx.arc(11*s,-144*s,3.4*s,0,7);ctx.fill();}
+  // Katana
+  ctx.strokeStyle="#cfd8ff";ctx.lineWidth=5*s;
+  ctx.beginPath();ctx.moveTo(58*s,-120*s-armSwing);ctx.lineTo(96*s,-158*s-armSwing);ctx.stroke();
+  ctx.restore();
+  // Namensschild
+  ctx.fillStyle="rgba(10,5,22,.75)";rr(cx-52,baseY+12,104,26,13);ctx.fill();
+  ctx.fillStyle="#fff";ctx.font="bold 15px system-ui";ctx.textAlign="center";
+  ctx.fillText("🥷 Ninja",cx,baseY+30);
+}
+function drawLasers(){
+  for(const l of lasers){
+    if(l.phase==="warn"){
+      // Warnzone am Boden + gestrichelte Linie zum Ninja
+      const pulse=0.35+0.3*Math.sin(time*16);
+      ctx.fillStyle="rgba(255,45,85,"+pulse*0.55+")";
+      ctx.beginPath();
+      ctx.moveTo(screenX(l.x-0.17,0),screenY(0));ctx.lineTo(screenX(l.x+0.17,0),screenY(0));
+      ctx.lineTo(screenX(l.x+0.17,1),H);ctx.lineTo(screenX(l.x-0.17,1),H);ctx.closePath();ctx.fill();
+      ctx.strokeStyle="rgba(255,80,110,.9)";ctx.lineWidth=2;ctx.setLineDash([7,7]);
+      ctx.beginPath();ctx.moveTo(screenX(l.x,0),screenY(0)-H*0.12);ctx.lineTo(screenX(l.x,1),screenY(1));ctx.stroke();ctx.setLineDash([]);
+      ctx.fillStyle="#ff5d7e";ctx.font="bold 26px system-ui";ctx.textAlign="center";
+      ctx.fillText("⚠",screenX(l.x,1),screenY(1)+34);
+    }else{
+      // Laserstrahl kommt auf Kamera zu
+      const z=l.z,x0=screenX(l.x,0),y0=screenY(0)-H*0.12,x1=screenX(l.x,z),y1=screenY(z);
+      ctx.lineCap="round";
+      ctx.strokeStyle="rgba(255,45,85,.35)";ctx.lineWidth=16*scaleAt(z)+4;
+      ctx.beginPath();ctx.moveTo(x0,y0);ctx.lineTo(x1,y1);ctx.stroke();
+      ctx.strokeStyle="#ff2d55";ctx.lineWidth=7*scaleAt(z)+2;
+      ctx.beginPath();ctx.moveTo(x0,y0);ctx.lineTo(x1,y1);ctx.stroke();
+      ctx.strokeStyle="#fff";ctx.lineWidth=2.5*scaleAt(z)+1;
+      ctx.beginPath();ctx.moveTo(x0,y0);ctx.lineTo(x1,y1);ctx.stroke();
+      const g=ctx.createRadialGradient(x1,y1,0,x1,y1,46*scaleAt(z));
+      g.addColorStop(0,"rgba(255,255,255,.95)");g.addColorStop(.35,"rgba(255,45,85,.8)");g.addColorStop(1,"rgba(255,45,85,0)");
+      ctx.fillStyle=g;ctx.beginPath();ctx.arc(x1,y1,46*scaleAt(z),0,7);ctx.fill();
+    }
+  }
+}
+function drawPhone(){
+  let z=1;
+  if(state==="takedown")z=1-Math.min(0.92,takedownT/1.2)*0.92;
+  const cx=screenX(playerX,z),baseY=screenY(z)+H*0.035,s=scaleAt(z);
+  const pw=118*s*widthFrac,ph=196*s;
+  const tilt=(playerTargetX-playerX)*0.35;
+  // Schatten
+  ctx.fillStyle="rgba(0,0,0,.45)";ctx.beginPath();ctx.ellipse(cx,baseY+8,pw*0.62,13*s,0,0,7);ctx.fill();
+  ctx.save();ctx.translate(cx,baseY-ph/2);ctx.rotate(tilt);
+  if(state==="takedown")ctx.rotate(Math.sin(Math.min(1,takedownT)*Math.PI)*0.7);
+  // Gehäuse mit 3D-Kante
+  ctx.fillStyle="#0d0d14";rr(-pw/2+7*s,-ph/2+8*s,pw,ph,20*s);ctx.fill();
+  const body=ctx.createLinearGradient(-pw/2,0,pw/2,0);
+  body.addColorStop(0,"#4a4a5e");body.addColorStop(.5,"#23232f");body.addColorStop(1,"#101018");
+  ctx.fillStyle=body;rr(-pw/2,-ph/2,pw,ph,20*s);ctx.fill();
+  ctx.strokeStyle="rgba(255,255,255,.35)";ctx.lineWidth=2;rr(-pw/2,-ph/2,pw,ph,20*s);ctx.stroke();
+  // Bildschirm
+  const sw=Math.max(8,pw-16*s),sh=ph-30*s;
+  const scr=ctx.createLinearGradient(0,-sh/2,0,sh/2);
+  scr.addColorStop(0,"#37c8ff");scr.addColorStop(.6,"#7b2ff7");scr.addColorStop(1,"#f72f9b");
+  ctx.fillStyle=scr;rr(-sw/2,-sh/2,sw,sh,14*s);ctx.fill();
+  // Gesicht auf dem Bildschirm
+  if(sw>34*s){
+    ctx.fillStyle="#fff";
+    const eyeY=-sh*0.14,eyeDX=sw*0.2;
+    if(state==="lose"){ctx.font="bold "+Math.round(24*s)+"px system-ui";ctx.textAlign="center";ctx.fillText("× ×",0,eyeY+8*s);}
+    else{
+      ctx.beginPath();ctx.arc(-eyeDX,eyeY,7*s,0,7);ctx.arc(eyeDX,eyeY,7*s,0,7);ctx.fill();
+      ctx.fillStyle="#171126";ctx.beginPath();ctx.arc(-eyeDX,eyeY,3.2*s,0,7);ctx.arc(eyeDX,eyeY,3.2*s,0,7);ctx.fill();
+      ctx.strokeStyle="#fff";ctx.lineWidth=4*s;ctx.lineCap="round";
+      ctx.beginPath();
+      if(flash>0.3)ctx.arc(0,sh*0.10,11*s,0,7);
+      else ctx.arc(0,sh*0.02,15*s,0.15*Math.PI,0.85*Math.PI);
+      ctx.stroke();
+    }
+    // Kamera
+    ctx.fillStyle="#0d0d14";ctx.beginPath();ctx.arc(0,-ph/2+11*s,4.5*s,0,7);ctx.fill();
+  }
+  // Schnittkante, wenn schon getroffen
+  if(widthFrac<0.99){
+    ctx.strokeStyle="#ffe95e";ctx.lineWidth=3;ctx.setLineDash([6,5]);
+    ctx.beginPath();ctx.moveTo(pw/2-2,-ph/2+8*s);ctx.lineTo(pw/2-2,ph/2-8*s);ctx.stroke();ctx.setLineDash([]);
+  }
+  ctx.restore();
+  if(state==="takedown"&&takedownT>0.55){
+    ctx.fillStyle="#ffe95e";ctx.font="900 "+Math.round(Math.min(54,W*0.13))+"px system-ui";ctx.textAlign="center";
+    ctx.strokeStyle="#7b2ff7";ctx.lineWidth=7;
+    ctx.strokeText("BESIEGT!",W/2,H*0.34);ctx.fillText("BESIEGT!",W/2,H*0.34);
+    burst(W/2,H*0.22,"#ffe95e",3);
+  }
+}
+function drawPiecesAndParticles(){
+  for(const p of pieces){
+    ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.rot);
+    ctx.fillStyle="#23232f";rr(-p.w/2,-p.h/2,p.w,p.h,9);ctx.fill();
+    ctx.fillStyle="#7b2ff7";rr(-p.w/2+5,-p.h/2+8,p.w-10,p.h-16,7);ctx.fill();
+    ctx.restore();
+  }
+  for(const p of particles){
+    ctx.globalAlpha=Math.max(0,1-p.t/p.life);ctx.fillStyle=p.color;
+    ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,7);ctx.fill();
+  }
+  ctx.globalAlpha=1;
+}
+function draw(){
+  ctx.save();
+  if(shake>0)ctx.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);
+  drawBackground();drawLasers();drawNinja();drawPhone();drawPiecesAndParticles();
+  ctx.restore();
+  if(flash>0){ctx.fillStyle="rgba(255,45,85,"+(flash*0.28)+")";ctx.fillRect(0,0,W,H);}
+  if(slowHeld&&slow>0&&state==="play"){
+    ctx.fillStyle="rgba(80,180,255,.13)";ctx.fillRect(0,0,W,H);
+    ctx.fillStyle="#bfe6ff";ctx.font="bold 19px system-ui";ctx.textAlign="center";
+    ctx.fillText("⏳ Zeitlupe",W/2,30);
+  }
+}
+let last=performance.now();
+function frame(now){
+  let dt=(now-last)/1000;last=now;
+  dt=Math.min(dt,0.05); // Deckel gegen Unterbrechungs-Bursts (Checkliste 5c)
+  update(dt);draw();
+  requestAnimationFrame(frame);
+}
+document.addEventListener("visibilitychange",()=>{last=performance.now();slowHeld=false;diag("Sichtbarkeit gewechselt");});
+
+// Demo-Zustände nur für Screenshots/QA: ?demo=play|hit|takedown
+const demo=new URLSearchParams(location.search).get("demo");
+resize();reset();
+if(demo){
+  window.__demoFreeze=true;
+  overlay.classList.add("hidden");state="play";dist=38;
+  if(demo==="play"){lasers=[{x:-0.55,move:0,phase:"warn",t:0,warn:9,fire:.32,z:0,hitDone:false},{x:0.55,move:0,phase:"fire",t:.16,warn:.8,fire:.32,z:.5,hitDone:false}];playerX=0.05;playerTargetX=0.05;}
+  if(demo==="hit"){widthFrac=0.5;playerX=-0.4;playerTargetX=-0.4;flash=.7;pieces=[{x:W*0.62,y:H*0.55,vx:0,vy:0,rot:.6,vr:0,w:34,h:96,t:0}];lasers=[{x:-0.4,move:0,phase:"fire",t:.3,warn:.8,fire:.32,z:.95,hitDone:true}];}
+  if(demo==="takedown"){state="takedown";takedownT=.85;dist=GOAL;widthFrac=.75;}
+  updateHud();
+}
+diag("Boot Laser-Ausweichen");
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
